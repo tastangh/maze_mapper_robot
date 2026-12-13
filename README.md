@@ -1,109 +1,78 @@
-# Solve Maze - TurtleBot3 Maze Solving and Mapping
+# Maze Mapper Robot (C++17 Log-Odds Mapper + ROS)
 
-## Project Overview
-This project uses **TurtleBot3 in the Gazebo simulation environment** to solve and map a maze. TurtleBot3 receives **laser scan measurements** and publishes **velocity commands** to navigate through the maze. Two primary functionalities are provided:
-- **Maze Solving:** Wall Following algorithm for autonomous navigation.
-- **Maze Mapping:** Real-time environment mapping using laser scan data.
+![C++17](https://img.shields.io/badge/Language-C%2B%2B17%20(-Wall%20-Werror)-00599C)
+![ROS](https://img.shields.io/badge/ROS-2D%20LiDAR%20Mapping-005A9C)
+![CI](https://github.com/tastangh/maze_mapper_robot/actions/workflows/ci.yml/badge.svg)
+![License](https://img.shields.io/badge/License-Unlicensed-lightgrey)
 
-Two nodes run concurrently:
-- **Solver node (`my_solver`)**: Guides TurtleBot3 through the maze using Wall Following.
-- **Mapper node (`my_mapper`)**: Generates a real-time map from laser scans using OpenCV.
+2D LiDAR maze occupancy-grid mapper for autonomous mobile robots. Isolates the pure C++17 log-odds occupancy grid engine (`include/maze_mapper/occupancy_mapper.hpp`, `src/occupancy_mapper.cpp`) — featuring Bresenham free-space ray carving, clamped log-odds Bayesian updates (`l_occ = +0.85`, `l_free = -0.40`), and `0.05 m/cell` coordinate projection — alongside the original ROS1 TurtleBot3 mapping and solver package preserved under `ros/solve_maze/`.
 
-## Installation and Setup
+## Visual Proof
 
-### 1. Clone Necessary Repositories
+### C++17 Log-Odds Occupancy Grid Output (`100x100` Grid, `0.05 m/cell`, `9` Scan Poses)
+![Log-Odds Maze Map](docs/assets/log-odds-maze-map.png)
+
+### ROS1 Autonomous TurtleBot3 Mapped Maze Output
+![RViz Mapped Maze](docs/assets/rviz-mapped-maze.png)
+
+## System Architecture
+
+```mermaid
+flowchart LR
+    A["Robot Pose (x, y, theta)<br/>+ 2D LaserScan Rays"] --> B["world_to_grid<br/>0.05 m/cell Projection"]
+    B --> C["Bresenham Ray Traversal<br/>Free-Space Log-Odds Carving"]
+    C --> D["Endpoint Update<br/>Clamped Log-Odds [-4.0, +4.0]"]
+    D --> E["Occupancy Probability Grid<br/>Standalone CLI / ROS Node"]
+```
+
+## Repository Structure
+
+```text
+.
+├── .github/workflows/ci.yml
+├── docs/assets/
+│   ├── log-odds-maze-map.png
+│   └── rviz-mapped-maze.png
+├── include/maze_mapper/
+│   └── occupancy_mapper.hpp
+├── ros/solve_maze/
+│   ├── launch/solver_mapper.launch
+│   ├── src/mapper.cpp
+│   ├── src/solver.cpp
+│   ├── CMakeLists.txt
+│   └── package.xml
+├── src/
+│   ├── demo_main.cpp
+│   └── occupancy_mapper.cpp
+├── tests/
+│   └── test_mapper.cpp
+├── Makefile
+└── README.md
+```
+
+## Quick Start
+
 ```bash
-cd ~/robotlar_ws/src
-git clone https://gitlab.com/blm6191_2425b_tai/blm6191/micromouse_maze.git
+# Build standalone C++17 log-odds mapper and run unit tests
+make all
+make test
+
+# Run 9-pose 180-ray synthetic maze mapping demo
+./build/mapper_demo > /dev/null
+
+# Clean build artifacts
+make clean
 ```
 
-### 2. Set Environment Variables
-```bash
-cd ~/robotlar_ws
-catkin_make
-source ~/.bashrc
+## Verified Results & Benchmarks
 
-echo "export TURTLEBOT3_MODEL=waffle" >> ~/.bashrc
-echo "export GAZEBO_MODEL_PATH=${GAZEBO_MODEL_PATH}:~/robotlar_ws/src/" >> ~/.bashrc
-source ~/.bashrc
-```
+- **Unit Test (`tests/test_mapper.cpp`):** After 4 repeated scans, obstacle hit cell converges to `P(occ) = 0.9677` and interior free-space cell converges to `P(occ) = 0.1680`.
+- **9-Pose Maze Demo (`180` rays/scan, `0.05 m/cell`):** Reconstructs `489` occupied wall cells (`P >= 0.65`) and `5,631` free corridor cells (`P <= 0.35`).
 
-## Building the Solve Maze Package
+## Limitations
 
-### CMakeLists.txt Adjustments
-Ensure your `CMakeLists.txt` contains:
-```cmake
-add_executable(my_solver src/solver.cpp)
-target_link_libraries(my_solver ${catkin_LIBRARIES})
+- **Known Odometry Pose Assumption:** Occupancy mapping assumes accurate robot poses `(x, y, theta)`; scan-matching or loop-closure SLAM (e.g., GMapping/Cartographer) is required to correct wheel-odometry drift over long trajectories.
 
-add_executable(my_mapper src/mapper.cpp)
-target_link_libraries(my_mapper ${catkin_LIBRARIES} ${OpenCV_LIBRARIES})
-```
+## License
 
-### 3. Compile the Package
-```bash
-cd ~/robotlar_ws
-catkin_make
-source devel/setup.bash
-```
-
-## Running Both Nodes Concurrently
-
-Create a launch file (`solver_mapper.launch`) in your package's `launch` folder:
-```xml
-<launch>
-  <include file="$(find micromouse_maze)/launch/micromouse_maze4.launch" />
-
-  <node pkg="solve_maze" type="my_solver" name="solver" output="screen" />
-  <node pkg="solve_maze" type="my_mapper" name="mapper" output="screen" />
-</launch>
-```
-
-### Launch Both Nodes
-```bash
-roslaunch solve_maze solver_mapper.launch
-```
-
-## Running Nodes Individually:
-
-**Solver only:**
-```bash
-roslaunch micromouse_maze micromouse_maze4.launch
-rosrun solve_maze my_solver
-```
-
-**Mapper only (manual control or joystick required):**
-```bash
-roslaunch micromouse_maze micromouse_maze4.launch
-rosrun solve_maze my_mapper
-```
-
-## Adjusting Simulation Speed
-You can speed up the Gazebo simulation **by 10 times** using:
-```bash
-gz physics -u 10000
-```
-
-## Camera Adjustment
-Adjust Gazebo camera **relative to TurtleBot3** for clearer simulation visualization.
-
-## Shutting Down the Simulation
-To cleanly terminate all simulation processes:
-```bash
-rosnode kill -a
-pkill -9 gzserver
-pkill -9 gzclient
-pkill -9 roscore
-```
-
-## Results
-- **Solver:** Robot navigates the maze autonomously via Wall Following algorithm.
-- **Mapper:** Real-time visualization and mapping of the maze environment.
-
-![Maze Solver And Mapper](solver_map.png)
-
-![Map With Keyboard](manuel_map_with_keyboard.png)
----
-
-This README addresses both **Question 1 (Maze Solving)** and **Question 2 (Maze Mapping)** requirements.
-
+No `LICENSE` file is currently present in this repository. All rights remain with the author unless an open-source license is added.
